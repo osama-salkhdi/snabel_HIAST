@@ -7,9 +7,10 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 export const DOMAIN = 'olymp.local';
 export const DEMO = !SUPABASE_KEY || !/^https:\/\//.test(SUPABASE_URL) || /YOUR-|xxxx/i.test(SUPABASE_URL + SUPABASE_KEY);
 const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
-const BUCKET = 'submissions', MBUCKET = 'materials';
+const BUCKET = 'submissions', MBUCKET = 'materials', CBUCKET = 'chat';
 // ملفات المحاضرات مساراتها تبدأ بـ mat/ وتُخزَّن في bucket مستقل
-const bk = p => String(p).startsWith('mat/') ? [MBUCKET, String(p).slice(4)] : [BUCKET, p];
+// وصور المحادثات تبدأ بـ chat/
+const bk = p => String(p).startsWith('mat/') ? [MBUCKET, String(p).slice(4)] : String(p).startsWith('chat/') ? [CBUCKET, String(p).slice(5)] : [BUCKET, p];
 
 /* ---------- أدوات ---------- */
 export function sha256(s){const K=[],H=[];let p=2,c=0;const isP=n=>{for(let f=2;f*f<=n;f++)if(n%f===0)return false;return true};while(c<64){if(isP(p)){if(c<8)H[c]=(Math.pow(p,.5)*4294967296)|0;K[c++]=(Math.pow(p,1/3)*4294967296)|0}p++}
@@ -41,6 +42,11 @@ const T = {
   exams:    { table: 'exams', to: x => ({ id: x.id, data: strip(x), updated_at: new Date().toISOString() }), from: r => ({ ...r.data, id: r.id }) },
   stages:   { table: 'stages', to: x => ({ id: x.id, data: strip(x) }), from: r => ({ ...r.data, id: r.id }) },
   materials:{ table: 'materials', to: x => ({ id: x.id, stage_id: String(x.stage), data: strip(x, ['stage']) }), from: r => ({ ...r.data, id: r.id, stage: r.stage_id }) },
+  unis:     { table: 'unis', opt: true, to: x => ({ id: x.id, data: strip(x) }), from: r => ({ ...r.data, id: r.id }) },
+  marks:    { table: 'marks', opt: true, to: x => ({ id: x.id, student_id: x.sid, data: strip(x, ['sid']) }), from: r => ({ ...r.data, id: r.id, sid: r.student_id }) },
+  agenda:   { table: 'agenda', opt: true, to: x => ({ id: x.id, student_id: x.sid, data: strip(x, ['sid']) }), from: r => ({ ...r.data, id: r.id, sid: r.student_id }) },
+  excuses:  { table: 'excuses', opt: true, to: x => ({ id: x.id, student_id: x.sid, status: x.status || 'pending', reply: x.reply || '', data: strip(x, ['sid', 'status', 'reply', 'createdAt']) }),
+              from: r => ({ ...r.data, id: r.id, sid: r.student_id, status: r.status, reply: r.reply || '', createdAt: r.created_at }) },
   notifications: { table: 'notifications',
               to: x => ({ id: x.id, title: x.title || '', body: x.body || '', target: x.target || 'all', track_id: x.trackId || null, student_id: x.sid || null }),
               from: r => ({ id: r.id, title: r.title, body: r.body, target: r.target, trackId: r.track_id || '', sid: r.student_id || '', createdBy: r.created_by, createdAt: r.created_at }) },
@@ -51,7 +57,8 @@ const attemptFrom = r => ({ id: r.id, examId: r.exam_id, sid: r.student_id, user
   gradedAt: r.graded_at || null, gradedBy: r.graded_by || null });
 const DB_TABLES = ['profiles', 'settings', 'students', 'tasks', 'submissions', 'sessions', 'notes', 'activity', 'surveys',
   'survey_responses', 'survey_participation', 'exams', 'exam_attempts', 'notifications', 'notification_reads',
-  'stages', 'stage_secrets', 'stage_unlocks', 'materials', 'student_credentials'];
+  'stages', 'stage_secrets', 'stage_unlocks', 'materials', 'student_credentials',
+  'unis', 'marks', 'agenda', 'excuses', 'chat_rooms', 'chat_members', 'chat_reads', 'chat_messages', 'chat_reactions'];
 
 /* ---------- منطق الاختبارات للوضع التجريبي (نسخة من دوال الخادم) ---------- */
 const num = v => (v === '' || v == null || isNaN(+v)) ? null : +v;
@@ -61,7 +68,7 @@ export function examLimitSec(e) {
   return null;
 }
 export function examPublic(e) {
-  return { id: e.id, title: e.title || '', desc: e.desc || '', status: e.status || 'draft', trackId: e.trackId || '', stage: e.stage || '', timerMode: e.timerMode || 'none',
+  return { id: e.id, aud: e.aud || null, title: e.title || '', desc: e.desc || '', status: e.status || 'draft', trackId: e.trackId || '', stage: e.stage || '', timerMode: e.timerMode || 'none',
     totalMinutes: num(e.totalMinutes), perQuestionSec: num(e.perQuestionSec), limitSec: examLimitSec(e), shuffle: !!e.shuffle,
     showAnswers: e.showAnswers !== false, passMark: num(e.passMark), openFrom: e.openFrom || null, openTo: e.openTo || null,
     count: e.kind === 'html' ? num(e.htmlCount) : (e.questions || []).length, kind: e.kind || 'questions',
@@ -107,23 +114,23 @@ function itx(db, mode, fn) { return new Promise((res, rej) => { const t = db.tra
 /* =====================================================================
    1) المحاكي التجريبي (localStorage + IndexedDB)
    ===================================================================== */
-const LS = 'olymp-demo-v1';
+const LS = 'platform-demo-v2';
 const demoApi = {
   mode: 'demo', me: null, db: null, get: () => null,
   attach(getState) { this.get = getState; },
   async init() {
     try { this.db = await idb(); } catch (e) { this.db = null; }
     let st = null; try { st = JSON.parse(localStorage.getItem(LS) || 'null'); } catch (e) {}
-    let me = null; try { const id = sessionStorage.getItem('olymp_uid'); me = st && st.users.find(u => u.id === id) || null; } catch (e) {}
+    let me = null; try { const id = sessionStorage.getItem('platform_uid'); me = st && st.users.find(u => u.id === id) || null; } catch (e) {}
     this.me = me; return { state: st, me };
   },
   async login(u, p) {
     const S = this.get(); const usr = S.users.find(x => x.username.toLowerCase() === cleanUser(u));
     if (!usr || hashPw(usr.salt, p) !== usr.hash) throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة');
-    this.me = usr; try { sessionStorage.setItem('olymp_uid', usr.id); } catch (e) {}
+    this.me = usr; try { sessionStorage.setItem('platform_uid', usr.id); } catch (e) {}
     return usr;
   },
-  async logout() { this.me = null; try { sessionStorage.removeItem('olymp_uid'); } catch (e) {} },
+  async logout() { this.me = null; try { sessionStorage.removeItem('platform_uid'); } catch (e) {} },
   async loadAll() { return JSON.parse(localStorage.getItem(LS) || 'null'); },
   async commit(prev, next) { localStorage.setItem(LS, JSON.stringify(next)); },
   uid() { return this.me ? this.me.id : 'anon'; },
@@ -166,7 +173,7 @@ const demoApi = {
     const S = this.get(); if (this.me.role !== 'student') return true; if (!id) return true;
     const g = S.stages.find(x => String(x.id) === String(id)); if (!g || !g.open) return false;
     if (g.restrict && !(g.allowed || []).includes(this.me.studentId)) return false;
-    return S.unlocks.some(u => String(u.stage) === String(id) && u.userId === this.me.id);
+    return !!g.noPw || S.unlocks.some(u => String(u.stage) === String(id) && u.userId === this.me.id);
   },
   async unlockStage(id, pw) {
     const S = this.get(), g = S.stages.find(x => String(x.id) === String(id));
@@ -189,8 +196,8 @@ const demoApi = {
   async startExam(id, no) {
     const S = this.get(), st = this._stu(), e = S.exams.find(x => x.id === id);
     if (!st) throw new Error('هذا الحساب غير مرتبط بطالب'); if (!e) throw new Error('الاختبار غير موجود');
-    if (!st.examNo) throw new Error('لم يُحدَّد لك رقم امتحاني بعد، راجع المشرف');
-    if (String(no || '').trim() !== st.examNo) throw new Error('الرقم الامتحاني غير صحيح');
+    if (!st.examNo) throw new Error('لم يُحدَّد لك رقم رباعي بعد، راجع المشرف');
+    if (String(no || '').trim() !== st.examNo) throw new Error('الرقم الرباعي غير صحيح');
     if (!this._canStage(e.stage)) throw new Error('هذا الاختبار ضمن مرحلة لم تدخلها بعد');
     let a = S.attempts.find(x => x.examId === id && x.userId === this.me.id);
     if (a && a.status === 'submitted') throw new Error('سبق أن قدّمت هذا الاختبار');
@@ -266,7 +273,7 @@ const demoApi = {
   async resetAttempt(aid) { const S = this.get(); S.attempts = S.attempts.filter(a => a.id !== aid); await this.commit(null, S); },
   async markRead(ids) { const S = this.get(); const at = new Date().toISOString(); ids.forEach(nid => { if (!S.reads.some(r => r.nid === nid && r.userId === this.me.id)) S.reads.push({ nid, userId: this.me.id, at }); }); await this.commit(null, S); },
   subscribe() {},
-  async reset() { localStorage.removeItem(LS); if (this.db) await itx(this.db, 'readwrite', o => o.clear()); },
+  async reset() { localStorage.removeItem(LS); localStorage.removeItem('platform-demo-chat'); if (this.db) await itx(this.db, 'readwrite', o => o.clear()); },
 };
 
 /* =====================================================================
@@ -305,14 +312,15 @@ const sbApi = {
   },
   async logout() { await sb.auth.signOut(); this.me = null; },
   async loadAll() {
+    let missing = false;
     const [settings, profiles, attempts, reads, unlocks, secrets, creds, activity, responses, participation, ...cols] = await Promise.all([
       fetchAll('settings'), fetchAll('profiles'), fetchAll('exam_attempts'), fetchAll('notification_reads'),
       fetchAll('stage_unlocks'), fetchAll('stage_secrets'), fetchAll('student_credentials'),
       sb.from('activity').select('*').order('created_at', { ascending: false }).limit(80).then(({ data, error }) => { if (error) throw error; return data; }),
       fetchAll('survey_responses'), fetchAll('survey_participation'),
-      ...COLLECTIONS.filter(k => k !== 'activity').map(k => fetchAll(T[k].table)),
+      ...COLLECTIONS.filter(k => k !== 'activity').map(k => T[k].opt ? fetchAll(T[k].table).catch(e => { if (!/PGRST205|42P01|42501/.test(e.code || '')) throw e; missing = true; return []; }) : fetchAll(T[k].table)),
     ]);
-    const st = { settings: settings[0] ? settings[0].data : null, users: profiles.map(prof) };
+    const st = { settings: settings[0] ? settings[0].data : null, users: profiles.map(prof), needUpgrade: missing };
     COLLECTIONS.filter(k => k !== 'activity').forEach((k, i) => st[k] = cols[i].map(T[k].from));
     st.activity = activity.map(r => ({ ...T.activity.from(r), d: r.data.d || r.created_at }));
     st.responses = responses.map(r => ({ id: r.id, surveyId: r.survey_id, sid: r.student_id, trackId: r.track_id || '', answers: r.data, date: r.created_on }));
@@ -357,7 +365,7 @@ const sbApi = {
   },
   async putFile(path, blob) { const [b, n] = bk(path); const { error } = await sb.storage.from(b).upload(n, blob, { upsert: true, contentType: blob.type || 'application/octet-stream' }); if (error) throw error; },
   async getFile(path) { const [b, n] = bk(path); const { data, error } = await sb.storage.from(b).download(n); return error ? null : data; },
-  async delFiles(paths) { for (const B of [BUCKET, MBUCKET]) { const l = paths.filter(p => bk(p)[0] === B).map(p => bk(p)[1]); if (l.length) await sb.storage.from(B).remove(l); } },
+  async delFiles(paths) { for (const B of [BUCKET, MBUCKET, CBUCKET]) { const l = paths.filter(p => bk(p)[0] === B).map(p => bk(p)[1]); if (l.length) await sb.storage.from(B).remove(l); } },
   unlockStage(id, pw) { return this.rpc('unlock_stage', { p_stage: String(id), p_password: String(pw || '').trim() }); },
   setStagePassword(id, pw) { return this.rpc('set_stage_password', { p_stage: String(id), p_password: pw }); },
   async saveCred(sid, username, password) { await chk(sb.from('student_credentials').upsert({ student_id: sid, username, password, updated_at: new Date().toISOString() })); },
@@ -382,9 +390,86 @@ const sbApi = {
     const auth_users = await this.rpc('export_auth_users', {});
     return { format: 'olymp-db-backup', version: 3, date: new Date().toISOString(), source: SUPABASE_URL, tables, auth_users };
   },
-  restoreBackup(dump) { return this.rpc('restore_backup', { p: { ...dump.tables, auth_users: dump.auth_users } }); },
-  subscribe(cb) { sb.channel('olymp-all').on('postgres_changes', { event: '*', schema: 'public' }, () => cb()).subscribe(); },
+  async restoreBackup(dump) { const r = await this.rpc('restore_backup', { p: { ...dump.tables, auth_users: dump.auth_users } }); await this.rpc('restore_backup_uni', { p: dump.tables, m: r.id_map || {} }); return r; },
+  subscribe(cb) { sb.channel('platform-all').on('postgres_changes', { event: '*', schema: 'public' }, p => String(p.table).startsWith('chat_') ? this.chat._event(p) : cb(p)).subscribe(s => { this.chat.live = s === 'SUBSCRIBED'; }); },
   async reset() { throw new Error('غير متاح في وضع Supabase'); },
+};
+
+/* =====================================================================
+   3) المحادثات (واجهة واحدة للوضعين)
+   ===================================================================== */
+const msgFrom = r => ({ id: r.id, room: r.room_id, uid: r.user_id, name: r.author_name, role: r.author_role, body: r.body || '', image: r.image || null, replyTo: r.reply_to || '', fwd: r.fwd || '', pinned: !!r.pinned, at: r.created_at, edited: r.edited_at || null });
+const roomFrom = r => ({ id: r.id, kind: r.kind, name: r.name, everyone: !!r.everyone, locked: !!r.locked, desc: (r.data || {}).desc || '', photo: (r.data || {}).photo || '', createdAt: r.created_at,
+  canPost: !!r.can_post, readAt: r.read_at, othersReadAt: r.others_read_at, members: r.members || 0, unread: r.unread || 0, last: r.last ? { id: r.last.id, uid: r.last.user_id, name: r.last.author_name, body: r.last.body, image: r.last.image, at: r.last.created_at } : null });
+const roomTo = x => ({ id: x.id, kind: x.kind, name: x.name, everyone: !!x.everyone, locked: !!x.locked, data: { desc: x.desc || '', photo: x.photo || '' } });
+const must = async q => { const { data, error } = await q; if (error) throw new Error(error.message); return data; };
+sbApi.chat = {
+  live: false, cb: null, _typ: {},
+  _event(p) { if (this.cb) this.cb({ table: p.table, type: p.eventType, row: p.eventType === 'DELETE' ? p.old : p.new }); },
+  subscribe(cb) { this.cb = cb; },
+  async overview() { return (await sbApi.rpc('chat_overview', {})).map(roomFrom); },
+  async list(room, { before, since, limit = 50 } = {}) {
+    let q = sb.from('chat_messages').select('*').eq('room_id', room).order('created_at', { ascending: false });
+    if (before) q = q.lt('created_at', before); if (since) q = q.gte('created_at', since);
+    return (await must(q.limit(limit))).map(msgFrom).reverse();
+  },
+  async byId(id) { const d = await must(sb.from('chat_messages').select('*').eq('id', id).maybeSingle()); return d && msgFrom(d); },
+  async pinned(room) { return (await must(sb.from('chat_messages').select('*').eq('room_id', room).eq('pinned', true).order('created_at', { ascending: false }).limit(20))).map(msgFrom); },
+  async search(room, q) { return (await must(sb.from('chat_messages').select('*').eq('room_id', room).ilike('body', '%' + q.replace(/[\\%_]/g, '\\$&') + '%').order('created_at', { ascending: false }).limit(40))).map(msgFrom); },
+  async reacts(ids) { const out = []; for (let i = 0; i < ids.length; i += 80) out.push(...await must(sb.from('chat_reactions').select('message_id,user_id,emoji').in('message_id', ids.slice(i, i + 80)))); return out.map(r => ({ mid: r.message_id, uid: r.user_id, emoji: r.emoji })); },
+  async send(m) { return msgFrom(await must(sb.from('chat_messages').insert({ id: m.id, room_id: m.room, user_id: sbApi.uid(), body: m.body || '', image: m.image || null, reply_to: m.replyTo || null, fwd: m.fwd || null }).select().single())); },
+  async edit(id, body) { const d = await must(sb.from('chat_messages').update({ body }).eq('id', id).select()); if (!d.length) throw new Error('لا يمكن تعديل هذه الرسالة'); return msgFrom(d[0]); },
+  async del(m) { const d = await must(sb.from('chat_messages').delete().eq('id', m.id).select('id')); if (!d.length) throw new Error('لا يمكن حذف هذه الرسالة'); if (m.image && m.image.path) sbApi.delFiles([m.image.path]).catch(() => {}); },
+  async react(id, emoji) { if (emoji) await must(sb.from('chat_reactions').upsert({ message_id: id, user_id: sbApi.uid(), emoji })); else await must(sb.from('chat_reactions').delete().eq('message_id', id).eq('user_id', sbApi.uid())); },
+  pin(id, on) { return sbApi.rpc('chat_pin', { p_msg: id, p_on: on }); },
+  markRead(room) { return sbApi.rpc('chat_mark_read', { p_room: room }); },
+  people(room) { return sbApi.rpc('chat_people', { p_room: room }); },
+  async saveRoom(x, ids) {
+    await must(sb.from('chat_rooms').upsert(roomTo(x)));
+    if (ids && !x.everyone) {
+      const cur = new Set((await must(sb.from('chat_members').select('user_id').eq('room_id', x.id))).map(r => r.user_id)), want = new Set(ids);
+      const add = ids.filter(i => !cur.has(i)), rm = [...cur].filter(i => !want.has(i));
+      for (let i = 0; i < add.length; i += 300) await must(sb.from('chat_members').upsert(add.slice(i, i + 300).map(u => ({ room_id: x.id, user_id: u }))));
+      for (let i = 0; i < rm.length; i += 80) await must(sb.from('chat_members').delete().eq('room_id', x.id).in('user_id', rm.slice(i, i + 80)));
+    }
+  },
+  async delRoom(id) { const f = (await must(sb.from('chat_messages').select('image').eq('room_id', id).not('image', 'is', null))).map(r => (r.image || {}).path).filter(Boolean); await must(sb.from('chat_rooms').delete().eq('id', id)); if (f.length) sbApi.delFiles(f).catch(() => {}); },
+  // «يكتب الآن»: بث لحظي لا يُخزَّن
+  typing(room, name, cb) {
+    if (!this._typ[room]) { const ch = sb.channel('typing:' + room); this._typ[room] = ch; ch.on('broadcast', { event: 't' }, p => this._tcb && this._tcb(room, p.payload.name)).subscribe(); }
+    if (cb) { this._tcb = cb; return; }
+    if (Date.now() - (this._tl || 0) > 2500) { this._tl = Date.now(); this._typ[room].send({ type: 'broadcast', event: 't', payload: { name } }); }
+  },
+  untype() { for (const k in this._typ) sb.removeChannel(this._typ[k]); this._typ = {}; },
+};
+const CLS = 'platform-demo-chat';
+demoApi.chat = {
+  live: true, cb: null,
+  _db() { try { const d = JSON.parse(localStorage.getItem(CLS)); if (d) return d; } catch (e) {} return { rooms: [{ id: 'announcements', kind: 'channel', name: 'قناة الإعلانات', everyone: true, locked: false, data: { desc: 'إعلانات المنصة لجميع الطلاب' }, created_at: new Date().toISOString() }], members: [], reads: [], msgs: [], reacts: [] }; },
+  _save(d, ev) { localStorage.setItem(CLS, JSON.stringify(d)); if (ev) setTimeout(() => this.cb && this.cb(ev), 0); },
+  _can(d, r) { const me = demoApi.me, c = d.rooms.find(x => x.id === r); return !!c && (['dev', 'super'].includes(me.role) || c.everyone || d.members.some(m => m.room === r && m.uid === me.id)); },
+  _post(d, r) { const c = d.rooms.find(x => x.id === r); return this._can(d, r) && (demoApi.me.role !== 'student' || (c.kind === 'group' && !c.locked)); },
+  subscribe(cb) { this.cb = cb; window.addEventListener('storage', e => { if (e.key === CLS && this.cb) this.cb({ table: 'chat_messages', type: 'SYNC', row: {} }); }); },
+  async overview() {
+    const d = this._db(), me = demoApi.me, nU = demoApi.get().users.length;
+    return d.rooms.filter(c => this._can(d, c.id)).map(c => { const ms = d.msgs.filter(m => m.room_id === c.id), rd = (d.reads.find(x => x.room === c.id && x.uid === me.id) || {}).at || '', ot = d.reads.filter(x => x.room === c.id && x.uid !== me.id).map(x => x.at).sort().pop(), l = ms[ms.length - 1];
+      return roomFrom({ ...c, can_post: this._post(d, c.id), read_at: rd, others_read_at: ot, members: c.everyone ? nU : d.members.filter(m => m.room === c.id).length, unread: ms.filter(m => m.user_id !== me.id && m.created_at > rd).length, last: l && { ...l, image: !!l.image } }); });
+  },
+  async list(room, { before, since, limit = 50 } = {}) { const d = this._db(); if (!this._can(d, room)) throw new Error('غير مسموح'); return d.msgs.filter(m => m.room_id === room && (!before || m.created_at < before) && (!since || m.created_at >= since)).slice(-limit).map(msgFrom); },
+  async byId(id) { const m = this._db().msgs.find(x => x.id === id); return m ? msgFrom(m) : null; },
+  async pinned(room) { return this._db().msgs.filter(m => m.room_id === room && m.pinned).reverse().map(msgFrom); },
+  async search(room, q) { return this._db().msgs.filter(m => m.room_id === room && m.body.toLowerCase().includes(q.toLowerCase())).reverse().slice(0, 40).map(msgFrom); },
+  async reacts(ids) { const s = new Set(ids); return this._db().reacts.filter(r => s.has(r.mid)); },
+  async send(m) { const d = this._db(), me = demoApi.me; if (!this._post(d, m.room)) throw new Error('الكتابة هنا للمشرفين فقط'); const r = { id: m.id, room_id: m.room, user_id: me.id, author_name: me.name, author_role: me.role, body: m.body || '', image: m.image || null, reply_to: m.replyTo || null, fwd: m.fwd || null, pinned: false, created_at: new Date().toISOString(), edited_at: null }; d.msgs.push(r); this._save(d); return msgFrom(r); },
+  async edit(id, body) { const d = this._db(), m = d.msgs.find(x => x.id === id); if (!m || m.user_id !== demoApi.me.id) throw new Error('لا يمكن تعديل هذه الرسالة'); m.body = body; m.edited_at = new Date().toISOString(); this._save(d); return msgFrom(m); },
+  async del(m) { const d = this._db(); d.msgs = d.msgs.filter(x => x.id !== m.id); d.reacts = d.reacts.filter(r => r.mid !== m.id); this._save(d); if (m.image) demoApi.delFiles([m.image.path]); },
+  async react(id, emoji) { const d = this._db(); d.reacts = d.reacts.filter(r => !(r.mid === id && r.uid === demoApi.me.id)); if (emoji) d.reacts.push({ mid: id, uid: demoApi.me.id, emoji }); this._save(d); },
+  async pin(id, on) { const d = this._db(); d.msgs.find(x => x.id === id).pinned = on; this._save(d); },
+  async markRead(room) { const d = this._db(); d.reads = d.reads.filter(x => !(x.room === room && x.uid === demoApi.me.id)); d.reads.push({ room, uid: demoApi.me.id, at: new Date().toISOString() }); this._save(d); },
+  async people(room) { const d = this._db(), S = demoApi.get(), c = d.rooms.find(x => x.id === room), st = demoApi.me.role === 'student'; return S.users.filter(u => c.everyone ? (!st || u.role !== 'student') : d.members.some(m => m.room === room && m.uid === u.id)).map(u => { const s = S.students.find(x => x.id === u.studentId) || {}; return { id: u.id, name: u.name, role: u.role, spec: s.spec || '', year: s.year || '' }; }); },
+  async saveRoom(x, ids) { const d = this._db(), r = { ...roomTo(x), created_at: x.createdAt || new Date().toISOString() }, i = d.rooms.findIndex(c => c.id === x.id); if (i >= 0) d.rooms[i] = r; else d.rooms.push(r); if (ids) { d.members = d.members.filter(m => m.room !== x.id); ids.forEach(u => d.members.push({ room: x.id, uid: u })); } this._save(d); },
+  async delRoom(id) { const d = this._db(); d.rooms = d.rooms.filter(c => c.id !== id); d.msgs = d.msgs.filter(m => m.room_id !== id); d.members = d.members.filter(m => m.room !== id); this._save(d); },
+  typing() {}, untype() {},
 };
 
 export const API = DEMO ? demoApi : sbApi;
