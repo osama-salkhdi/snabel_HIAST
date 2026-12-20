@@ -1,8 +1,8 @@
 {
-  "name": "olympiad-math-app",
+  "name": "snabel-followup-app",
   "version": "1.0.0",
   "private": true,
-  "description": "غلاف أندرويد لمنصة تدريب أولمبياد الرياضيات — يفتح الموقع الحي",
+  "description": "تطبيق أندرويد لمنصة متابعة الطلاب — يفتح الموقع الحي",
   "dependencies": {
     "@capacitor/android": "6.2.0",
     "@capacitor/app": "6.0.2",

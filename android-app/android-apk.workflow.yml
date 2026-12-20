@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['android-app/**']
+    paths: ['android-app/**', '.github/workflows/android-apk.yml']
 
 permissions:
   contents: write
@@ -36,12 +36,12 @@ jobs:
         working-directory: android-app/android
         run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
       - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/olympiad-math.apk"
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/snabel.apk"
       - name: Publish to release (fixed link)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
           name: تطبيق أندرويد (أحدث نسخة)
-          body: حمّل الملف olympiad-math.apk وثبّته. التطبيق يفتح الموقع الحي، فالتحديثات تصل تلقائياً دون إعادة تثبيت.
-          files: olympiad-math.apk
+          body: حمّل الملف snabel.apk وثبّته. التطبيق يفتح الموقع الحي، فالتحديثات تصل تلقائياً دون إعادة تثبيت.
+          files: snabel.apk
           make_latest: true

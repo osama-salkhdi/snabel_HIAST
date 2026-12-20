@@ -1,15 +1,27 @@
 {
-  "appId": "sy.daraa.olympiad.math",
-  "appName": "منصة تدريب",
+  "appId": "sy.snabel.followup",
+  "appName": "منصة متابعة الطلاب",
   "webDir": "www",
   "server": {
-    "url": "https://osama-salkhdi.github.io/olympiad-math/",
+    "url": "https://snabel-hiast.onrender.com/",
     "cleartext": false,
     "errorPath": "offline.html",
-    "allowNavigation": ["osama-salkhdi.github.io"]
+    "allowNavigation": [
+      "snabel-hiast.onrender.com",
+      "*.supabase.co"
+    ]
   },
-  "android": { "backgroundColor": "#214539" },
+  "android": {
+    "backgroundColor": "#16324f"
+  },
   "plugins": {
-    "StatusBar": { "backgroundColor": "#214539", "style": "DARK", "overlaysWebView": false }
+    "StatusBar": {
+      "backgroundColor": "#16324f",
+      "style": "DARK",
+      "overlaysWebView": false
+    },
+    "SplashScreen": {
+      "backgroundColor": "#16324f"
+    }
   }
 }
