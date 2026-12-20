@@ -1,11 +1,11 @@
 // =====================================================================
 //  منصة متابعة الطلاب — الواجهة
 // =====================================================================
-import { API, DEMO, hashPw, examPublic, resultFor, gradeAttempt, examProblems, photosOpen, photosUntil, photoCount } from './api.js?v=10';
-import { importFile, parseText, sanitize, canonNum, isNumQ, numHTML } from './importer.js?v=10';
-import { bars3D, pie3D, legend, cssv } from './charts.js?v=10';
-import { installUni } from './uni.js?v=10';
-import { installChat } from './chat.js?v=10';
+import { API, DEMO, hashPw, examPublic, resultFor, gradeAttempt, examProblems, photosOpen, photosUntil, photoCount } from './api.js?v=11';
+import { importFile, parseText, sanitize, canonNum, isNumQ, numHTML } from './importer.js?v=11';
+import { bars3D, pie3D, legend, cssv } from './charts.js?v=11';
+import { installUni } from './uni.js?v=11';
+import { installChat } from './chat.js?v=11';
 
 /* ================= utilities ================= */
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
@@ -63,7 +63,7 @@ const DEFAULT_LOGO=`<svg viewBox="0 0 100 100"><defs><linearGradient id="lgG" x1
 const logoHTML=()=>`<img src="${S.settings.logo||'icons/logo.png'}" alt="" onerror="this.style.visibility='hidden'">`;
 const PALETTES=[['#214539','#2d5c4b'],['#123f3e','#1b6b67'],['#16324f','#2563a8'],['#33264f','#6b4bb0'],['#4a2338','#a8436e'],['#333d1f','#6b7f2e'],['#4a3517','#a87a2e'],['#2b3035','#55606b']];
 const TASK_TYPES=['وظيفة مسائل','ورقة عمل','بحث','تقرير','مراجعة','أخرى'];
-const DEV_DEF='المهندس أسامة ياسر الصلخدي';
+const DEV_DEF='أبو زيد';
 const devName=()=>S&&S.settings&&S.settings.devName!=null?S.settings.devName:DEV_DEF;
 const devCredit=cls=>devName()?`<div class="credit ${cls||''}">${esc((S.settings.devLabel??'تطوير وإشراف'))}<br><b>${esc(devName())}</b></div>`:'';
 const SEC_COLORS=['#2d5c4b','#ba925f','#8a5a44','#3f6f8f','#6b4b8a','#a0463f','#4f7a3a','#5b6470'];
@@ -252,7 +252,7 @@ function navItems(){
   return NAV[st?'student':'staff'].filter(([r])=>!(r==='settings'&&!isDev())&&!(MANAGER_PAGES.includes(r)&&!isManager())&&(r==='home'||r==='settings'||!isHidden(pre+r))).map(([r,i,l])=>[r,i,label(pre+r,l),cnt[r]])}
 function applyTheme(){const pi=S.settings.palette??0,p=PALETTES[pi]||PALETTES[0];const r=document.documentElement.style;r.setProperty('--side',p[0]);r.setProperty('--acc',p[1]);document.body.classList.toggle('dark',(PREFS.theme||S.settings.theme)==='dark');document.title=S.settings.name}
 const pageAllowed=b=>b==='home'||navItems().some(n=>n[0]===b||(n[0]==='students'&&b==='student')||(n[0]==='surveys'&&b==='survey')||(n[0]==='lectures'&&(b==='exam'||b==='exams')));
-function render(){if(S){S.tracks=S.tracks||[];S.history=S.history||[]}
+function render(){if(ME&&S&&S.settings)saveBrand();if(S){S.tracks=S.tracks||[];S.history=S.history||[]}
   applyTheme();PEND=[];
   if(!ME){$('#root').innerHTML=vLogin();bindLogin();return}
   let base=ROUTE.split(':')[0];
@@ -300,12 +300,13 @@ async function migrateUni(raw,had){
   if(OL.test(g.name))g.name=defaultSettings().name;if(OL.test(g.subtitle||''))g.subtitle='';
   S.stages.forEach((x,i)=>{x.order=i+1;x.sections=(x.sections||[]).filter(q=>!old.includes(q.id)||S.materials.some(m=>String(m.stage)===x.id&&m.axis===q.id))});
   g.stagesV2=1;try{await API.commit(prev,S)}catch(e){console.error(e);toast('تعذّر تجهيز المراحل: '+errMsg(e),'err')}}
+function saveBrand(){try{const g=S.settings,b={name:g.name,subtitle:g.subtitle,logo:g.logo||'',devName:g.devName,devLabel:g.devLabel,palette:g.palette};localStorage.setItem('platform-brand',JSON.stringify(b))}catch(e){}}
 async function afterLogin(){
   if(API.mode==='supabase'){const st=await API.loadAll();const hadSettings=!!st.settings;S=normalize(st);ME=S.users.find(u=>u.id===ME.id)||ME;
     if(isDev()&&!S.settings.stagesV2&&!S.needUpgrade)await migrateUni(st,hadSettings);
     if(!subscribed){subscribed=true;API.subscribe(()=>{clearTimeout(rlT);rlT=setTimeout(async()=>{if(RUN||$('#modal').classList.contains('open')||(document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)))return;const before=unreadCount();UI.myEx=null;await reload();const after=unreadCount();if(after>before){const n=myNotifs().find(x=>!isRead(x.id));if(n)toast('📬 إشعار جديد: '+n.title)}},1500)})}}
   else{ME=S.users.find(u=>u.id===ME.id)||ME}
-  if(A.chat)A.chat.start();
+  saveBrand();if(A.chat)A.chat.start();
 }
 
 const avgOf=a=>{a=a.filter(x=>x!=null);return a.length?Math.round(a.reduce((x,y)=>x+y,0)/a.length):null};
@@ -1334,7 +1335,7 @@ A.chat=installChat(A);
   // متصفح الهاتف في وضع «نسخة سطح المكتب»: نعرض تخطيط الهاتف
   try{if(matchMedia('(pointer:coarse)').matches&&Math.min(screen.width,screen.height)<820&&innerWidth>=820)document.body.classList.add('mobile')}catch(e){}
   $('#root').innerHTML='<div class="loading">جارٍ التحميل…</div>';
-  S=normalize(null);API.attach(()=>S);
+  S=normalize(null);try{const b=JSON.parse(localStorage.getItem('platform-brand')||'null');if(b)Object.assign(S.settings,b)}catch(e){}API.attach(()=>S);
   try{
     const {state,me}=await API.init();
     if(API.mode==='demo'){
